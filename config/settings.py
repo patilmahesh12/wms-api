@@ -5,16 +5,27 @@ Django settings for config project.
 import os
 from pathlib import Path
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Security
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-eval-key-replace-in-production')
+# Security & Debug
+# DEBUG defaults to False unless explicitly enabled via DJANGO_DEBUG=true
+DEBUG = os.environ.get('DJANGO_DEBUG', 'False').lower() in ('true', '1', 'yes', 'on')
 
-DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes', 'on')
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'django-insecure-dev-fallback-key-do-not-use-in-production'
+    else:
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY environment variable is required when DEBUG is False.")
 
 allowed_hosts_str = os.environ.get('DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost')
 ALLOWED_HOSTS = [h.strip() for h in allowed_hosts_str.split(',') if h.strip()]
+
+# Proxy SSL Header (when behind reverse proxy e.g. Heroku, Render, AWS ALB, Nginx)
+if os.environ.get('BEHIND_PROXY', '').lower() in ('true', '1', 'yes', 'on') or os.environ.get('SECURE_PROXY_SSL_HEADER'):
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # Application definition
 INSTALLED_APPS = [
@@ -120,7 +131,7 @@ STORAGES = {
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# CORS configuration
+# CORS configuration: from environment variable only
 cors_origins_str = os.environ.get('CORS_ALLOWED_ORIGINS', '')
 if cors_origins_str:
     if cors_origins_str.strip() == '*':
@@ -128,14 +139,11 @@ if cors_origins_str:
     else:
         CORS_ALLOWED_ORIGINS = [o.strip() for o in cors_origins_str.split(',') if o.strip()]
 else:
-    CORS_ALLOWED_ORIGINS = [
-        'http://localhost:3000',
-        'http://127.0.0.1:3000',
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-    ]
+    CORS_ALLOWED_ORIGINS = []
 
 # Django REST Framework configuration
+# Login throttle rate configurable via LOGIN_THROTTLE_RATE env var (default: 120/min)
+login_throttle_rate = os.environ.get('LOGIN_THROTTLE_RATE', '120/min')
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework.authentication.TokenAuthentication',
@@ -145,8 +153,8 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_THROTTLE_CLASSES': [],
     'DEFAULT_THROTTLE_RATES': {
-        'login': '20/min',
-        'anon': '20/min',
+        'login': login_throttle_rate,
+        'anon': login_throttle_rate,
     },
     'EXCEPTION_HANDLER': 'warehouse.exceptions.custom_exception_handler',
 }

@@ -1,5 +1,5 @@
-from datetime import timedelta
-from django.db import transaction, IntegrityError
+from datetime import datetime, time, timedelta
+from django.db import transaction, IntegrityError, models
 from django.utils import timezone
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework.views import APIView
@@ -43,7 +43,7 @@ class LoginView(APIView):
     """
     POST /api/auth/login/
     Authenticates user and returns API token and user info.
-    Throttled to 20 requests/minute per IP.
+    Throttled per IP via LoginRateThrottle.
     """
     permission_classes = [AllowAny]
     throttle_classes = [LoginRateThrottle]
@@ -193,6 +193,7 @@ class PalletListView(APIView):
     """
     GET /api/pallets/
     List pallets. Supports ?status=in_stock (default), removed, or all.
+    Bounded with ?limit= (default 100, max 200) and ?offset=.
     """
     permission_classes = [IsAuthenticated]
 
@@ -207,6 +208,19 @@ class PalletListView(APIView):
         else:
             queryset = queryset.filter(status=PalletStatus.IN_STOCK)
 
+        # Sensible bounds/pagination
+        limit_param = request.query_params.get('limit')
+        offset_param = request.query_params.get('offset', '0')
+        try:
+            limit = min(int(limit_param), 200) if limit_param else 100
+        except (ValueError, TypeError):
+            limit = 100
+        try:
+            offset = max(int(offset_param), 0)
+        except (ValueError, TypeError):
+            offset = 0
+
+        queryset = queryset[offset:offset + limit]
         serializer = PalletDetailSerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -422,7 +436,7 @@ class DashboardView(APIView):
 
     def get(self, request):
         total_storage = 24
-        # Storage locations currently occupied by in-stock pallets
+        # Storage locations currently occupied by in-stock pallets (A1 excluded)
         occupied_storage = Location.objects.filter(
             is_transfer_point=False,
             pallets__status=PalletStatus.IN_STOCK
@@ -431,23 +445,46 @@ class DashboardView(APIView):
         occupancy_percent = round((occupied_storage / total_storage) * 100, 1)
 
         # 7-day occupancy history: 6 previous calendar days from OccupancySnapshot + today computed LIVE
+        # For any past day without snapshot, backfill from Pallet history and persist via update_or_create.
         today = timezone.now().date()
         history = []
         for days_ago in range(6, 0, -1):
             target_date = today - timedelta(days=days_ago)
             snap = OccupancySnapshot.objects.filter(date=target_date).first()
             if snap:
-                history.append({
-                    "date": snap.date.isoformat(),
-                    "occupied": snap.occupied_count,
-                    "free": snap.free_count,
-                })
+                occupied = snap.occupied_count
+                free = snap.free_count
             else:
-                history.append({
-                    "date": target_date.isoformat(),
-                    "occupied": 0,
-                    "free": total_storage,
-                })
+                # Backfill from Pallet history:
+                # Pallet occupied at end of day D if loaded_at <= end of D and (unloaded_at is null or unloaded_at > end of D)
+                end_of_day = timezone.make_aware(
+                    datetime.combine(target_date, time(23, 59, 59, 999999)),
+                    timezone.get_current_timezone()
+                )
+                occupied = Pallet.objects.filter(
+                    location__isnull=False,
+                    location__is_transfer_point=False,
+                    loaded_at__lte=end_of_day
+                ).filter(
+                    models.Q(unloaded_at__isnull=True) | models.Q(unloaded_at__gt=end_of_day)
+                ).values('location').distinct().count()
+
+                free = total_storage - occupied
+                # Persist so it is computed only once
+                snap, _ = OccupancySnapshot.objects.update_or_create(
+                    date=target_date,
+                    defaults={
+                        'occupied_count': occupied,
+                        'free_count': free,
+                    }
+                )
+
+            # Ensure invariant occupied + free == 24
+            history.append({
+                "date": target_date.isoformat(),
+                "occupied": occupied,
+                "free": free,
+            })
 
         # Append today computed live
         history.append({
@@ -456,7 +493,7 @@ class DashboardView(APIView):
             "free": free_storage,
         })
 
-        # Pallet details for inspection
+        # Pallet details for inspection (bounded)
         in_stock_pallets = Pallet.objects.filter(
             status=PalletStatus.IN_STOCK
         ).select_related('location', 'loaded_by').order_by('loaded_at')
@@ -472,14 +509,15 @@ class DashboardView(APIView):
             if oldest_pallet_age_seconds is None or age_sec > oldest_pallet_age_seconds:
                 oldest_pallet_age_seconds = age_sec
 
-            pallet_list.append({
-                "id": p.id,
-                "code": p.location.code if p.location else None,
-                "pallet_number": p.pallet_number,
-                "item_name": p.item_name,
-                "quantity": p.quantity,
-                "loaded_at": p.loaded_at.isoformat(),
-            })
+            if len(pallet_list) < 100:  # Bounded to 100 entries
+                pallet_list.append({
+                    "id": p.id,
+                    "code": p.location.code if p.location else None,
+                    "pallet_number": p.pallet_number,
+                    "item_name": p.item_name,
+                    "quantity": p.quantity,
+                    "loaded_at": p.loaded_at.isoformat(),
+                })
 
         # 10 most recent StockEvents
         recent_events = StockEvent.objects.select_related(
