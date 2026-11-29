@@ -52,7 +52,6 @@ class Command(BaseCommand):
             },
         ]
 
-        created_or_updated_users = {}
         for spec in user_specs:
             role = spec['role']
             username = os.environ.get(spec['username_env'], '').strip() or spec['default_username']
@@ -84,7 +83,6 @@ class Command(BaseCommand):
                     is_superuser=spec['is_superuser'],
                 )
                 self.stdout.write(f"Created user '{username}' with role '{role}'.")
-            created_or_updated_users[role] = user
 
         # 2. Seed 25 Locations (A1-E5)
         # Exactly 25 rows: A1 is transfer point, all others are storage locations.
@@ -118,19 +116,8 @@ class Command(BaseCommand):
         self.stdout.write(f"Seeded shuttle '{shuttle.identifier}' ({shuttle.status}, {shuttle.battery_percent}%).")
 
         # 4. Seed Sample Pallets in Storage Locations
-        # Determine user for loaded_by
-        load_user = (
-            created_or_updated_users.get(User.Role.TECHNICIAN)
-            or created_or_updated_users.get(User.Role.ADMIN)
-            or User.objects.filter(is_active=True).first()
-        )
-        if not load_user:
-            # Fallback inactive system user if no users seeded or exist
-            load_user, _ = User.objects.get_or_create(
-                username='system_seed',
-                defaults={'role': User.Role.ADMIN, 'is_active': False}
-            )
-
+        # Create each sample pallet only if no Pallet with that pallet_number exists in ANY status
+        # loaded_by is null (null = seeded data). Placeholder system user is removed.
         sample_pallets = [
             {
                 'pallet_number': 'PLT-1001',
@@ -172,48 +159,41 @@ class Command(BaseCommand):
         now = timezone.now()
         seeded_pallet_count = 0
         for p_data in sample_pallets:
-            loc = locations_by_code[p_data['location_code']]
-            pallet, created = Pallet.objects.update_or_create(
-                pallet_number=p_data['pallet_number'],
-                defaults={
-                    'barcode': p_data['barcode'],
-                    'item_name': p_data['item_name'],
-                    'quantity': p_data['quantity'],
-                    'location': loc,
-                    'status': PalletStatus.IN_STOCK,
-                    'loaded_by': load_user,
-                    'unloaded_by': None,
-                    'unloaded_at': None,
-                }
-            )
-            # Create corresponding audit StockEvent if not already present
-            StockEvent.objects.get_or_create(
-                pallet=pallet,
-                event_type=StockEventType.LOAD,
-                defaults={
-                    'location': loc,
-                    'performed_by': load_user,
-                    'timestamp': now - timedelta(hours=2),
-                }
-            )
-            seeded_pallet_count += 1
+            if not Pallet.objects.filter(pallet_number=p_data['pallet_number']).exists():
+                loc = locations_by_code[p_data['location_code']]
+                pallet = Pallet.objects.create(
+                    pallet_number=p_data['pallet_number'],
+                    barcode=p_data['barcode'],
+                    item_name=p_data['item_name'],
+                    quantity=p_data['quantity'],
+                    location=loc,
+                    status=PalletStatus.IN_STOCK,
+                    loaded_by=None,
+                    loaded_at=now - timedelta(hours=2),
+                    unloaded_by=None,
+                    unloaded_at=None,
+                )
+                StockEvent.objects.create(
+                    pallet=pallet,
+                    event_type=StockEventType.LOAD,
+                    location=loc,
+                    performed_by=None,
+                    timestamp=pallet.loaded_at,
+                )
+                seeded_pallet_count += 1
 
         self.stdout.write(f"Seeded {seeded_pallet_count} sample pallets in storage locations.")
 
         # 5. Seed 7 Days of Deterministic OccupancySnapshot History
-        # Definition: End-of-day count of occupied vs free STORAGE locations (24 total, A1 excluded).
-        # Today's value is computed live in the application and not stored.
-        # The last historical day (yesterday) is consistent with the current state (5 occupied, 19 free).
-        # Fixed, deterministic historical numbers (no randomness):
         today = timezone.now().date()
         history_data = [
-            (7, 2, 22),  # T-7: 2 occupied, 22 free (sum = 24)
-            (6, 3, 21),  # T-6: 3 occupied, 21 free (sum = 24)
-            (5, 3, 21),  # T-5: 3 occupied, 21 free (sum = 24)
-            (4, 4, 20),  # T-4: 4 occupied, 20 free (sum = 24)
-            (3, 4, 20),  # T-3: 4 occupied, 20 free (sum = 24)
-            (2, 5, 19),  # T-2: 5 occupied, 19 free (sum = 24)
-            (1, 5, 19),  # T-1 (yesterday): 5 occupied, 19 free -> consistent with current state!
+            (7, 2, 22),
+            (6, 3, 21),
+            (5, 3, 21),
+            (4, 4, 20),
+            (3, 4, 20),
+            (2, 5, 19),
+            (1, 5, 19),
         ]
 
         for days_ago, occupied, free in history_data:

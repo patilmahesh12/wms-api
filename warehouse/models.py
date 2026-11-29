@@ -97,6 +97,8 @@ class Pallet(models.Model):
     loaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name='loaded_pallets'
     )
     unloaded_by = models.ForeignKey(
@@ -114,6 +116,11 @@ class Pallet(models.Model):
             models.CheckConstraint(
                 check=models.Q(quantity__gt=0),
                 name='pallet_quantity_gt_zero'
+            ),
+            # In-stock pallets must have a location: status = 'removed' OR location IS NOT NULL
+            models.CheckConstraint(
+                check=models.Q(status='removed') | models.Q(location__isnull=False),
+                name='in_stock_pallet_must_have_location'
             ),
             # At most ONE in_stock pallet per location
             models.UniqueConstraint(
@@ -165,6 +172,8 @@ class StockEvent(models.Model):
     performed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name='stock_events'
     )
     timestamp = models.DateTimeField(default=timezone.now)
@@ -173,7 +182,8 @@ class StockEvent(models.Model):
         ordering = ['-timestamp']
 
     def __str__(self):
-        return f"{self.event_type.upper()} pallet {self.pallet.pallet_number} at {self.location.code} by {self.performed_by.username} ({self.timestamp})"
+        performer = self.performed_by.username if self.performed_by else 'System'
+        return f"{self.event_type.upper()} pallet {self.pallet.pallet_number} at {self.location.code} by {performer} ({self.timestamp})"
 
 
 class ShuttleStatus(models.TextChoices):

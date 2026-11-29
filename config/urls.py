@@ -3,7 +3,7 @@ URL configuration for config project.
 """
 
 from django.contrib import admin
-from django.urls import path, re_path
+from django.urls import path, re_path, include
 from django.http import JsonResponse
 
 def health_check(request):
@@ -15,4 +15,5 @@ def health_check(request):
 urlpatterns = [
     path('admin/', admin.site.urls),
     re_path(r'^health/?$', health_check, name='health_check'),
+    path('api/', include('warehouse.urls')),
 ]
