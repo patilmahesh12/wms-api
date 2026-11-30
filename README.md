@@ -1,12 +1,32 @@
 # Warehouse Management System (WMS) - API
 
-Django REST Framework backend for the Warehouse Management System.
+Django REST Framework backend for the Warehouse Management System (WMS).
+
+---
+
+## Deliverables & Links
+
+- **Hosted REST API**: [https://wms-api-xopq.onrender.com](https://wms-api-xopq.onrender.com) (Health Check: [`/health/`](https://wms-api-xopq.onrender.com/health/))
+- **Hosted Frontend (UI)**: [https://wms-ui-cxm6.onrender.com](https://wms-ui-cxm6.onrender.com)
+- **API Repository**: [https://github.com/patilmahesh12/wms-api](https://github.com/patilmahesh12/wms-api)
+- **UI Repository**: [https://github.com/patilmahesh12/wms-ui](https://github.com/patilmahesh12/wms-ui)
+- **Primary Documentation (UI Repo)**:
+  - [Primary README](https://github.com/patilmahesh12/wms-ui/blob/main/README.md)
+  - [System Architecture & Design (DESIGN.md)](https://github.com/patilmahesh12/wms-ui/blob/main/DESIGN.md)
+  - [AI Usage & Attribution (AI_USAGE.md)](https://github.com/patilmahesh12/wms-ui/blob/main/AI_USAGE.md)
+  - [E2E Testing Guide (TESTING.md)](https://github.com/patilmahesh12/wms-ui/blob/main/TESTING.md)
+
+> **Security & Credentials Notice**:
+> Demo usernames are `demo_admin`, `demo_auditor`, and `demo_technician`. Disposable hosted passwords for these accounts are **supplied exclusively through the assessment submission form** and are strictly excluded from all public repositories, configurations, and commit histories.
+
+---
 
 ## Runtime & Stack
 
-- **Python**: 3.13 (verified on Python 3.13.17)
+- **Python**: 3.13 (pinned via `.python-version` `3.13.2`, verified on Python 3.13.17)
 - **Framework**: Django 5.2.x (LTS), Django REST Framework
-- **Supported Databases**: SQLite (local evaluation/development), PostgreSQL (hosted production)
+- **Static Files**: WhiteNoise 6.12 (`CompressedManifestStaticFilesStorage`)
+- **Supported Databases**: SQLite (local evaluation/development), PostgreSQL 15+ (hosted production)
 
 ---
 
@@ -17,9 +37,9 @@ Django REST Framework backend for the Warehouse Management System.
 Create and activate a Python 3.13 virtual environment:
 
 ```bash
-# Windows
+# Windows PowerShell
 py -3.13 -m venv .venv
-.\.venv\Scripts\activate
+.\.venv\Scripts\Activate.ps1
 
 # macOS / Linux
 python3.13 -m venv .venv
@@ -50,25 +70,17 @@ python manage.py migrate --noinput
 
 ### 4. Seed Demo Data
 
-Seed 25 warehouse locations (A1-E5), shuttle status, sample pallets in storage locations, 7-day deterministic occupancy history, and demo accounts:
+Seed 25 warehouse locations (A1–E5), shuttle status, sample pallets in storage locations, 7-day deterministic occupancy history, and demo accounts:
 
 ```bash
 python manage.py seed_demo
 ```
 
 > **Seeding Behavior**:
-> - Demo accounts are populated from the `EVAL_*` environment variables. If a user's password environment variable is missing, that user is skipped with a clear warning without halting the rest of the seeding process.
+> - Demo accounts are populated from the `EVAL_*` environment variables (`EVAL_ADMIN_PASSWORD`, etc.). If a password variable is missing, that user is skipped with a clear warning without halting the rest of the seeding process.
 > - Seeding is completely idempotent: sample pallets are only created if no pallet with that pallet number exists in any status (`in_stock` or `removed`), preventing resurrection of unloaded pallets.
 
-### 5. Record End-of-Day Occupancy Snapshot
-
-Computes and records today's end-of-day occupancy snapshot into the database:
-
-```bash
-python manage.py record_snapshot
-```
-
-### 6. Start Development Server
+### 5. Start Development Server
 
 Run the development server using the standard evaluation command:
 
@@ -76,13 +88,32 @@ Run the development server using the standard evaluation command:
 python manage.py runserver 127.0.0.1:8000 --noreload
 ```
 
-### 7. Run Automated Tests
+### 6. Run Automated Tests
 
 Execute the comprehensive automated test suite (46 tests):
 
 ```bash
 python manage.py test
 ```
+
+---
+
+## Deployed on Render
+
+The API is deployed as a Python Web Service on Render's free tier backed by managed PostgreSQL:
+
+- **Build Command**:
+  ```bash
+  pip install -r requirements.txt && python manage.py collectstatic --noinput
+  ```
+- **Start Command**:
+  ```bash
+  python manage.py migrate --noinput && python manage.py seed_demo && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
+  ```
+  *(Migrations and seeding run on every start because Render free instances do not support pre-deploy hooks).*
+- **Health Check Path**: `/health/` (returns HTTP 200 `{"status": "ok"}`)
+- **Cold Starts**: Free tier web services spin down after 15 minutes of inactivity. The initial incoming request wakes the instance within ~30–50 seconds.
+- **Database Lifespan**: Managed free PostgreSQL instances on Render expire 30 days after creation.
 
 ---
 
@@ -151,6 +182,7 @@ The warehouse floor consists of a 5×5 grid (25 locations total). Location **A1 
 The 7-day occupancy history returned by `GET /api/dashboard/` represents the 7 calendar days ending today (`T-6` through `T-0`), ordered chronologically from oldest to newest:
 
 1. **Historical Days (`T-6` through `T-1`)**:
+   - Evaluated in `Asia/Kolkata` timezone.
    - The endpoint checks for an existing `OccupancySnapshot` row for that calendar date.
    - If a snapshot row exists (e.g. created by `seed_demo` or `record_snapshot`), its stored counts are used.
    - **Backfill**: If no snapshot row exists for a historical date, the system computes that day's end-of-day occupied count from `Pallet` records:
@@ -205,15 +237,12 @@ The 7-day occupancy history returned by `GET /api/dashboard/` represents the 7 c
    - A1 serves exclusively as an entry/exit transfer point. Pallets cannot be loaded into A1 for storage (returns `400 Bad Request`). When a pallet is unloaded from a storage location, it is immediately transferred to A1 and marked as `removed` from stock.
 2. **Concurrency & Partial Unique Constraints**:
    - To guarantee race-condition safety, `POST /api/pallets/load/` and `POST /api/locations/<code>/unload/` execute inside `transaction.atomic()` using `select_for_update()` to lock the location row.
-   - Partial unique constraints (`unique_in_stock_pallet_per_location`, `unique_in_stock_pallet_number`, `unique_in_stock_barcode`) enforce at the database layer that at most one `in_stock` pallet can occupy any location, and that barcodes and pallet numbers are unique among active stock.
+   - Partial unique constraints (`unique_pallet_location_in_stock`, `unique_pallet_number_in_stock`, `unique_pallet_barcode_in_stock`) enforce at the database layer that at most one `in_stock` pallet can occupy any location, and that barcodes and pallet numbers are unique among active stock.
    - Any constraint collision is intercepted and mapped to a clean `409 Conflict` error.
 3. **Auditability & History Retention**:
    - Unloaded pallets retain their database row with `status='removed'`, retaining `loaded_at`, `loaded_by`, `unloaded_at`, `unloaded_by`, and the historical `location` code.
    - Every load and unload operation atomically writes an immutable `StockEvent` audit entry.
 4. **Admin Self-Protection Rules**:
    - An administrator cannot demote their own role or deactivate their own account.
-   - The last active administrator in the system cannot be deactivated or demoted by any admin.
 5. **Session Invalidation**:
    - Deactivating a user or resetting their password immediately purges their active authentication tokens, terminating any open sessions.
-6. **Bounded API Responses**:
-   - Endpoints returning lists (`/api/pallets/`, `/api/dashboard/`) are bounded or support pagination (`limit`/`offset`) to prevent unbounded memory consumption.
