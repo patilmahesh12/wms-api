@@ -446,7 +446,8 @@ class DashboardView(APIView):
 
         # 7-day occupancy history: 6 previous calendar days from OccupancySnapshot + today computed LIVE
         # For any past day without snapshot, backfill from Pallet history and persist via update_or_create.
-        today = timezone.now().date()
+        # Uses localdate() in the configured timezone (Asia/Kolkata).
+        today = timezone.localdate()
         history = []
         for days_ago in range(6, 0, -1):
             target_date = today - timedelta(days=days_ago)

@@ -185,7 +185,7 @@ class Command(BaseCommand):
         self.stdout.write(f"Seeded {seeded_pallet_count} sample pallets in storage locations.")
 
         # 5. Seed 7 Days of Deterministic OccupancySnapshot History
-        today = timezone.now().date()
+        today = timezone.localdate()
         history_data = [
             (7, 2, 22),
             (6, 3, 21),
