@@ -3,23 +3,48 @@ Django settings for config project.
 """
 
 import os
-import sys
+import warnings
 from pathlib import Path
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+LOCAL_EVAL_SECRET_KEY = 'django-insecure-local-evaluation-only-do-not-use-in-hosted-production'
+
+
+def resolve_secret_key(env=None):
+    """
+    Resolve SECRET_KEY from environment variables:
+    - Use DJANGO_SECRET_KEY if provided.
+    - When DATABASE_URL is NOT set (local SQLite evaluation mode), use built-in
+      local-only key and emit a RuntimeWarning.
+    - When DATABASE_URL IS set (hosted mode), raise ImproperlyConfigured.
+    """
+    env_map = os.environ if env is None else env
+    secret_key = (env_map.get('DJANGO_SECRET_KEY') or '').strip()
+    if secret_key:
+        return secret_key
+
+    database_url = (env_map.get('DATABASE_URL') or '').strip()
+    if not database_url:
+        warnings.warn(
+            "DJANGO_SECRET_KEY is not set; using built-in local-only secret key for local SQLite evaluation only.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return LOCAL_EVAL_SECRET_KEY
+
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY environment variable is required when DATABASE_URL is set."
+    )
+
+
 # Security & Debug
 # DEBUG defaults to False unless explicitly enabled via DJANGO_DEBUG=true
 DEBUG = os.environ.get('DJANGO_DEBUG', 'False').lower() in ('true', '1', 'yes', 'on')
 
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
-if not SECRET_KEY:
-    if DEBUG or 'test' in sys.argv:
-        SECRET_KEY = 'django-insecure-dev-fallback-key-do-not-use-in-production'
-    else:
-        raise ImproperlyConfigured("DJANGO_SECRET_KEY environment variable is required when DEBUG is False.")
+SECRET_KEY = resolve_secret_key()
 
 allowed_hosts_str = os.environ.get('DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost')
 ALLOWED_HOSTS = [h.strip() for h in allowed_hosts_str.split(',') if h.strip()]
@@ -131,6 +156,7 @@ STORAGES = {
         'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
     },
 }
+WHITENOISE_MANIFEST_STRICT = False
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

@@ -3,8 +3,10 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.utils import timezone
+from config.settings import LOCAL_EVAL_SECRET_KEY, resolve_secret_key
 from rest_framework.test import APITestCase
 from rest_framework.authtoken.models import Token
 
@@ -802,3 +804,34 @@ class SeedDemoAndSnapshotCommandTests(TestCase):
         # Run 2
         call_command('record_snapshot')
         self.assertEqual(OccupancySnapshot.objects.filter(date=today).count(), 1)
+
+
+# ============================================================================
+# 8. SECRET KEY & LOCAL EVALUATION SETTINGS TESTS
+# ============================================================================
+
+class SecretKeySettingsTests(TestCase):
+    def test_secret_key_uses_django_secret_key_when_set(self):
+        env = {
+            'DJANGO_SECRET_KEY': 'explicit-custom-secret-key-for-testing',
+            'DATABASE_URL': 'postgres://user:pass@localhost:5432/wms',
+        }
+        key = resolve_secret_key(env)
+        self.assertEqual(key, 'explicit-custom-secret-key-for-testing')
+
+    def test_secret_key_local_sqlite_fallback_emits_warning(self):
+        env = {
+            'DJANGO_DEBUG': 'False',
+        }
+        with self.assertWarns(RuntimeWarning) as cm:
+            key = resolve_secret_key(env)
+        self.assertEqual(key, LOCAL_EVAL_SECRET_KEY)
+        self.assertIn('local', str(cm.warning).lower())
+
+    def test_secret_key_hosted_database_url_without_key_raises(self):
+        env = {
+            'DJANGO_DEBUG': 'False',
+            'DATABASE_URL': 'postgres://user:pass@localhost:5432/wms',
+        }
+        with self.assertRaises(ImproperlyConfigured):
+            resolve_secret_key(env)

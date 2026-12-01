@@ -90,7 +90,7 @@ python manage.py runserver 127.0.0.1:8000 --noreload
 
 ### 6. Run Automated Tests
 
-Execute the comprehensive automated test suite (46 tests):
+Execute the comprehensive automated test suite (49 tests):
 
 ```bash
 python manage.py test
@@ -215,7 +215,7 @@ The 7-day occupancy history returned by `GET /api/dashboard/` represents the 7 c
 | Variable | Description | Default |
 | --- | --- | --- |
 | `DJANGO_DEBUG` | Enable debug mode (`True` / `False`) | `False` |
-| `DJANGO_SECRET_KEY` | Secret key for cryptographic signing (required when `DEBUG=False`) | Fallback key when `DEBUG=True` |
+| `DJANGO_SECRET_KEY` | Secret key for cryptographic signing (required only when `DATABASE_URL` is set for hosted mode) | Built-in local-only key (with warning) during local SQLite evaluation |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated list of allowed hostnames | `127.0.0.1,localhost` |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins (or `*`) | *(Empty list)* |
 | `BEHIND_PROXY` | Set `True` when behind reverse proxy terminating HTTPS (`X-Forwarded-Proto`) | `False` |
